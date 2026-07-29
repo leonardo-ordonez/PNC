@@ -1334,34 +1334,129 @@ function drawCron(){
   const box=document.getElementById('cronBox'); if(!box)return;
   let ds=defF().filter(x=>x.ds===CRON_DAY);
   if(CRON_PROD)ds=ds.filter(x=>x.p===CRON_PROD);
-  box.innerHTML=scatterCron(ds);
+  box.innerHTML=cronPanel(ds,(CRON_PROD||'Todos los productos')+' · '+CRON_DAY);
 }
-function scatterCron(ds){
-  const pts=ds.filter(d=>d.h>=0&&d.h<=23);
+// ===== Panel de cronología: filtros propios + pantalla completa =====
+let CRON_SRC=[], CRON_TITLE='', CRON_SEL={dt:[],env:[],op:[]};
+function cronPanel(ds,title){ CRON_SRC=ds.slice(); CRON_TITLE=title||''; CRON_SEL={dt:[],env:[],op:[]}; return '<div id="cronPane">'+cronInner(false)+'</div>'; }
+function cronHas(dim,v){ return CRON_SEL[dim].includes(v); }
+function cronTog(dim,v){
+  const a=CRON_SEL[dim]; const i=a.indexOf(v);
+  if(i>=0)a.splice(i,1); else a.push(v);
+  cronRefresh();
+}
+function cronClear(){ CRON_SEL={dt:[],env:[],op:[]}; cronRefresh(); }
+function cronRefresh(){
+  const a=document.getElementById('cronPane'); if(a)a.innerHTML=cronInner(false);
+  const b=document.getElementById('cronPaneFS'); if(b)b.innerHTML=cronInner(true);
+}
+function cronData(){
+  return CRON_SRC.filter(d=>(!CRON_SEL.dt.length||CRON_SEL.dt.includes(d.dt))
+    &&(!CRON_SEL.env.length||CRON_SEL.env.includes(d.env))
+    &&(!CRON_SEL.op.length||CRON_SEL.op.includes(d.op)));
+}
+function cronChips(){
+  const mk=(dim,lbl)=>{
+    const m={}; CRON_SRC.forEach(d=>{m[d[dim]]=(m[d[dim]]||0)+d.q;});
+    const ent=Object.entries(m).sort((a,b)=>b[1]-a[1]);
+    if(ent.length<2)return '';
+    return `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:6px">
+      <span style="font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--mu);font-weight:700;min-width:74px">${lbl}</span>`
+      +ent.map(([v,q])=>`<button class="seg-btn${cronHas(dim,v)?' seg-on':''}" style="padding:2px 9px;font-size:11px" onclick="cronTog('${dim}','${String(v).replace(/'/g,"\\'")}')">${v} <span style="opacity:.7">${fmt(q)}</span></button>`).join('')+`</div>`;
+  };
+  const any=CRON_SEL.dt.length||CRON_SEL.env.length||CRON_SEL.op.length;
+  return `<div style="background:var(--surface2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;margin-bottom:10px">
+    ${mk('dt','Defecto')}${mk('env','Envasadora')}${mk('op','Operador')}
+    ${any?'<button class="seg-btn" style="padding:2px 9px;font-size:11px" onclick="cronClear()">Quitar filtros del gráfico</button>':''}</div>`;
+}
+function cronInner(big){
+  const ds=cronData();
+  const btn=big?'':`<button class="seg-btn" style="padding:3px 11px;font-size:11.5px" onclick="cronFS()">⤢ Pantalla completa</button>`;
+  const tot=CRON_SRC.reduce((s,d)=>s+d.q,0), sel=ds.reduce((s,d)=>s+d.q,0);
+  const head=`<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px;flex-wrap:wrap">
+    <div style="font-size:12.5px;color:var(--soft)"><b>${fmt(sel)}</b> unidades defectuosas graficadas${sel!==tot?` <span style="color:var(--mu)">de ${fmt(tot)} (filtrado)</span>`:''} · ${ds.length} registro(s)</div>${btn}</div>`;
+  return head+cronChips()+scatterCron(ds,{big});
+}
+function cronFS(){
+  let o=document.getElementById('cronFSWrap');
+  if(!o){
+    o=document.createElement('div'); o.id='cronFSWrap';
+    o.style.cssText='position:fixed;inset:0;background:rgba(12,22,44,.93);z-index:9999;display:flex;flex-direction:column;padding:22px 26px;overflow:auto';
+    o.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+        <div><div style="color:#fff;font-size:17px;font-weight:800" id="cronFSTitle"></div>
+        <div style="color:rgba(255,255,255,.7);font-size:12px">Cronología de envasado</div></div>
+        <button onclick="cronFSClose()" style="background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:9px;padding:7px 15px;font-size:13px;font-weight:700;cursor:pointer">Cerrar ✕</button></div>
+      <div style="background:#fff;border-radius:14px;padding:20px 22px" id="cronPaneFS"></div>`;
+    document.body.appendChild(o);
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')cronFSClose();});
+  }
+  o.style.display='flex';
+  document.getElementById('cronFSTitle').textContent=CRON_TITLE||'Cronología';
+  document.getElementById('cronPaneFS').innerHTML=cronInner(true);
+}
+function cronFSClose(){ const o=document.getElementById('cronFSWrap'); if(o)o.style.display='none'; }
+
+function scatterCron(ds,opts){
+  opts=opts||{}; const big=!!opts.big;
+  const conH=ds.filter(d=>d.h>=0&&d.h<=23);
+  const plotted=conH.reduce((s,d)=>s+d.q,0);
   const sinH=ds.filter(d=>!(d.h>=0&&d.h<=23)).reduce((s,d)=>s+d.q,0);
-  if(!pts.length)return '<div style="font-size:13px;color:var(--mu);padding:12px">Sin hora de envasado registrada'+(sinH?' ('+fmt(sinH)+' uds)':'')+'.</div>';
-  const DTC={}; const pal=[C.ink,C.acc,C.pos,C.warn,C.neg,C.violet,C.sky,C.faint,'#9DB0CE','#6B7A99'];
-  [...new Set(pts.map(d=>d.dt))].forEach((t,i)=>DTC[t]=pal[i%pal.length]);
-  const W=920,H=300,padL=44,padR=20,top=18,base=H-46,plotW=W-padL-padR;
-  const xOf=h=>padL+(h/23)*plotW;
-  const mx=Math.max(...pts.map(d=>d.q));
-  const rOf=q=>4+Math.sqrt(q/mx)*13;
-  let g='';
-  for(let h=0;h<=23;h+=2){const x=xOf(h);g+=`<line x1="${x.toFixed(1)}" y1="${top}" x2="${x.toFixed(1)}" y2="${base}" stroke="var(--line2)"/><text x="${x.toFixed(1)}" y="${base+18}" text-anchor="middle" style="font-size:10px;fill:var(--mu)">${String(h).padStart(2,'0')}h</text>`;}
-  g+=`<line x1="${padL}" y1="${base}" x2="${W-padR}" y2="${base}" stroke="var(--faint)"/>`;
-  const byH={}; pts.forEach(d=>{(byH[d.h]=byH[d.h]||[]).push(d);});
-  const lanes=Math.max(...Object.values(byH).map(a=>a.length));
-  const laneH=Math.min(26,(base-top-16)/Math.max(1,lanes));
-  Object.keys(byH).forEach(h=>{
-    byH[h].sort((a,b)=>b.q-a.q).forEach((d,k)=>{
-      const x=xOf(+h), y=base-10-k*laneH, r=rOf(d.q);
-      g+=`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="${DTC[d.dt]}" stroke="#fff" stroke-width="1.5" opacity="0.9"><title>${String(h).padStart(2,'0')}:00 · ${d.dt} · ${fmt(d.q)} uds · Env ${d.env} · Op ${d.op} · Lote ${d.lot}</title></circle>`;
-      if(d.q>=Math.max(3,mx*0.35))g+=`<text x="${x.toFixed(1)}" y="${(y+3.5).toFixed(1)}" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#fff">${d.q}</text>`;
+  if(!plotted) return '<div style="font-size:13px;color:var(--mu);padding:16px 2px">Sin unidades para mostrar con los filtros actuales'+(sinH?' ('+fmt(sinH)+' uds sin hora)':'')+'.</div>';
+  const tq={}; conH.forEach(d=>{tq[d.dt]=(tq[d.dt]||0)+d.q;});
+  const types=Object.keys(tq).sort((a,b)=>tq[b]-tq[a]);
+  const pal=[C.ink,C.acc,C.pos,C.warn,C.neg,C.violet,C.sky,'#9DB0CE','#6B7A99',C.faint];
+  const CLR={}; types.forEach((t,i)=>CLR[t]=pal[i%pal.length]);
+  const byH={}; conH.forEach(d=>{(byH[d.h]=byH[d.h]||[]).push(d);});
+  Object.keys(byH).forEach(k=>byH[k].sort((a,b)=>types.indexOf(a.dt)-types.indexOf(b.dt)));
+  const units={}; let maxU=0;
+  Object.keys(byH).forEach(k=>{const arr=[];byH[k].forEach(d=>{for(let i=0;i<d.q;i++)arr.push(d);});units[k]=arr;if(arr.length>maxU)maxU=arr.length;});
+  // geometría (pantalla completa = más ancho, puntos más grandes, más por fila)
+  const W=big?1580:920, padL=big?58:46, padR=big?24:18, top=big?22:16;
+  const plotW=W-padL-padR, hourW=plotW/24;
+  const PER_ROW=big?5:3;
+  const R=big?5.4:4.2, DX=Math.min(hourW/PER_ROW, big?13:11), DY=big?13:10.5;
+  const rows=Math.ceil(maxU/PER_ROW);
+  const plotH=Math.max(big?300:165, Math.min(big?620:380, rows*DY+(big?44:34)));
+  const base=top+plotH, H=base+(big?52:44);
+  const xOf=hh=>padL+(hh+0.5)*hourW;
+  let g=''; let yTicksPre=[];
+  const SH=[[6,14,'T1'],[14,22,'T2'],[22,24,'T3'],[0,6,'T3']];
+  const shq={T1:0,T2:0,T3:0};
+  conH.forEach(d=>{const t=(d.h>=6&&d.h<14)?'T1':(d.h>=14&&d.h<22)?'T2':'T3';shq[t]+=d.q;});
+  const _lbl={};
+  SH.forEach(([a,b,t])=>{
+    const x=padL+a*hourW, wid=(b-a)*hourW;
+    g+=`<rect x="${x.toFixed(1)}" y="${top}" width="${wid.toFixed(1)}" height="${plotH}" fill="${t==='T2'?'rgba(0,45,159,.045)':'rgba(0,45,159,.015)'}"/>`;
+    if(wid>60&&!_lbl[t]){_lbl[t]=1;g+=`<text x="${(x+wid/2).toFixed(1)}" y="${(top+(big?15:12)).toFixed(1)}" text-anchor="middle" style="font-size:${big?11.5:9.5}px;fill:var(--faint);letter-spacing:.08em;font-weight:700">${t} · ${fmt(shq[t])} uds</text>`;}
+  });
+  // rejilla + TODAS las horas etiquetadas
+  for(let hh=0;hh<=24;hh++){
+    const x=padL+hh*hourW;
+    g+=`<line x1="${x.toFixed(1)}" y1="${top}" x2="${x.toFixed(1)}" y2="${base}" stroke="var(--line2)" stroke-width="${hh%6===0?1.3:0.6}"/>`;
+    if(hh<24) g+=`<text x="${xOf(hh).toFixed(1)}" y="${(base+(big?21:17)).toFixed(1)}" text-anchor="middle" style="font-size:${big?11.5:9.5}px;fill:var(--mu)">${String(hh).padStart(2,'0')}</text>`;
+  }
+  yTicksPre=[Math.ceil(maxU/2),maxU];
+  yTicksPre.forEach(v=>{const y=base-(v/PER_ROW)*DY;if(y>top+4)g+=`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W-padR}" y2="${y.toFixed(1)}" stroke="var(--line2)" stroke-dasharray="3 4"/>`;});
+  g+=`<line x1="${padL}" y1="${base}" x2="${W-padR}" y2="${base}" stroke="var(--faint)" stroke-width="1.2"/>`;
+  [0,Math.ceil(maxU/2),maxU].filter((v,i,a)=>a.indexOf(v)===i).forEach(v=>{
+    const y=base-(v/PER_ROW)*DY;
+    if(y>=top-2) g+=`<text x="${padL-9}" y="${(y+3.5).toFixed(1)}" text-anchor="end" style="font-size:${big?11.5:10}px;fill:var(--mu)">${v}</text>`;
+  });
+  g+=`<text transform="translate(${big?16:13},${(top+plotH/2).toFixed(1)}) rotate(-90)" text-anchor="middle" style="font-size:${big?12:10.5}px;fill:var(--mu)">unidades</text>`;
+  Object.keys(units).forEach(k=>{
+    const arr=units[k], cx=xOf(+k);
+    arr.forEach((d,i)=>{
+      const row=Math.floor(i/PER_ROW), col=i%PER_ROW;
+      const n=Math.min(PER_ROW,arr.length-row*PER_ROW);
+      const x=cx+(col-(n-1)/2)*DX, y=base-(big?8:6)-row*DY;
+      if(y<top+2)return;
+      g+=`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${R}" fill="${CLR[d.dt]}" stroke="#fff" stroke-width="1.1"><title>${String(k).padStart(2,'0')}:00 · ${d.dt} · Env ${d.env} · Op ${d.op} · Lote ${d.lot}</title></circle>`;
     });
   });
-  const leg=Object.entries(DTC).map(([t,c])=>`<span style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;margin-right:12px"><span style="width:10px;height:10px;border-radius:50%;background:${c}"></span>${t}</span>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${g}<text x="${padL}" y="${H-6}" style="font-size:10.5px;fill:var(--mu)">hora de envasado · el tamaño del punto es la cantidad</text></svg>
-    <div style="margin-top:8px">${leg}</div>${sinH?`<div style="font-size:11px;color:var(--mu);margin-top:6px">${fmt(sinH)} uds sin hora registrada</div>`:''}`;
+  const leg=types.map(t=>`<button class="seg-btn${cronHas('dt',t)?' seg-on':''}" style="padding:3px 10px;font-size:${big?12:11.5}px;display:inline-flex;align-items:center;gap:6px;margin:0 8px 5px 0" onclick="cronTog('dt','${t.replace(/'/g,"\\'")}')"><span style="width:9px;height:9px;border-radius:50%;background:${CLR[t]}"></span>${t} <b>${fmt(tq[t])}</b></button>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${g}
+      <text x="${padL}" y="${H-6}" style="font-size:${big?11.5:10.5}px;fill:var(--mu)">hora de envasado · cada punto = 1 unidad</text></svg>
+    <div style="margin-top:8px">${leg}</div>${sinH?`<div style="font-size:11px;color:var(--warn);margin-top:4px">${fmt(sinH)} uds sin hora registrada (no graficadas)</div>`:''}`;
 }
 
 // ===== Envasadoras: defectos individuales + tasa por grupo de producción =====
@@ -1468,7 +1563,7 @@ function lotSheet(lot){
      <span style="background:var(--posbg);border:1px solid var(--posln);border-radius:7px;padding:4px 10px">Reingresado <b>${fmt(L.s)}</b></span>
      <span style="background:#FDF6E3;border:1px solid #EBD9A8;border-radius:7px;padding:4px 10px">Recuperado <b>${fmt(L.r)}</b></span>
      <span style="background:var(--negbg);border:1px solid var(--negln);border-radius:7px;padding:4px 10px">Destruido <b>${fmt(L.d)}</b></span></div>`);
-  if(dq)html+=sec('Cronología de envasado ('+fmt(dq)+' uds con defecto)',scatterCron(ds));
+  if(dq)html+=sec('Cronología de envasado',cronPanel(ds,'Lote '+lot+' · '+L.p));
   html+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">'+sec('Tipo de defecto',lst('dt'))+sec('Envasadora',lst('env'))+sec('Operador',lst('op'))+sec('Proveedor de material',lst('prov',3))+'</div>';
   html+=sec('Acción inmediata / contención',`<textarea oninput="saveLotNote('${lot}','acc',this.value)" placeholder="Describe la contención y la acción correctiva…" style="width:100%;min-height:64px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12.5px;font-family:inherit">${(notes.acc||'')}</textarea>`);
   html+=`<div style="display:flex;gap:8px;flex-wrap:wrap"><button onclick="closeModal();setFilter('lot','${lot}')" style="background:var(--ink);color:#fff;border:none;border-radius:9px;padding:10px 18px;font-size:13px;font-weight:700;cursor:pointer">Filtrar el tablero por este lote</button>
